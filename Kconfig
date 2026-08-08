@@ -1,0 +1,456 @@
+menu "ESP_LVGL_MIPI_SPI configuration"
+
+# ============================================================
+# Per-target GPIO limits
+# ============================================================
+# Shared by the "Control GPIOs" and "SPI configuration" menus below,
+# so it lives at the top level rather than inside either of them.
+#
+# `select` only works between bool/tristate symbols, so GPIO number
+# configs (int, -1..N) can't use it directly. Instead:
+#   - this hidden int holds the highest valid GPIO number for the
+#     currently selected target, and is used as the upper bound in
+#     every `range` below;
+#   - each GPIO config has a companion hidden bool "_USED" symbol
+#     that is automatically forced to 'y' once the pin is set to a
+#     value >= 0. That bool is what driver code should check against
+#     instead of comparing the int to -1 everywhere, and it gives the
+#     same "this feature turns itself on" behavior select normally
+#     provides for bool symbols.
+config ESP_LVGL_MIPI_SPI_GPIO_NUM_MAX
+    int
+    default 39 if IDF_TARGET_ESP32
+    default 46 if IDF_TARGET_ESP32S2
+    default 48 if IDF_TARGET_ESP32S3
+    default 18 if IDF_TARGET_ESP32C2
+    default 21 if IDF_TARGET_ESP32C3
+    default 30 if IDF_TARGET_ESP32C6
+    default 27 if IDF_TARGET_ESP32H2
+    default 54 if IDF_TARGET_ESP32P4
+    default 39
+    help
+      Highest valid GPIO number for the selected target. Not user-configurable;
+      used only to bound the `range` of the GPIO pin selections below. If a
+      newer target isn't listed above, it falls back to 39 (ESP32-classic) as
+      a conservative default -- widen the range yourself if your chip goes higher.
+
+
+# ============================================================
+# Display panel
+# ============================================================
+
+menu "Display panel"
+
+config ESP_LVGL_MIPI_SPI_HOR_RES
+    int "Display horizontal resolution"
+    default 240
+    range 1 2000
+    help
+      Specifies the horizontal resolution (width in pixels) of the connected display.
+
+config ESP_LVGL_MIPI_SPI_VER_RES
+    int "Display vertical resolution"
+    default 320
+    range 1 2000
+    help
+      Specifies the vertical resolution (height in pixels) of the connected display.
+
+config ESP_LVGL_MIPI_SPI_OFFSET_X
+    int "Horizontal offset (X) of the display"
+    default 0
+    range 0 2000
+    help
+      Horizontal offset in pixels. Useful if the usable display area doesn't start at X=0.
+
+config ESP_LVGL_MIPI_SPI_OFFSET_Y
+    int "Vertical offset (Y) of the display"
+    default 0
+    range 0 2000
+    help
+      Vertical offset in pixels. Useful if the usable display area doesn't start at Y=0.
+
+choice ESP_LVGL_MIPI_SPI_ROTATION_CHOICE
+    prompt "Display rotation"
+    default ESP_LVGL_MIPI_SPI_ROTATION_0
+    help
+      Select the rotation mode for the display. This sets the display rotation at compile time.
+
+config ESP_LVGL_MIPI_SPI_ROTATION_0
+    bool "0 degrees"
+    help
+      No rotation.
+
+config ESP_LVGL_MIPI_SPI_ROTATION_90
+    bool "90 degrees"
+    help
+      Rotate display content 90 degrees clockwise.
+
+config ESP_LVGL_MIPI_SPI_ROTATION_180
+    bool "180 degrees"
+    help
+      Rotate display content 180 degrees.
+
+config ESP_LVGL_MIPI_SPI_ROTATION_270
+    bool "270 degrees"
+    help
+      Rotate display content 270 degrees clockwise.
+
+endchoice
+
+config ESP_LVGL_MIPI_SPI_ROTATION
+    int
+    default 0 if ESP_LVGL_MIPI_SPI_ROTATION_0
+    default 1 if ESP_LVGL_MIPI_SPI_ROTATION_90
+    default 2 if ESP_LVGL_MIPI_SPI_ROTATION_180
+    default 3 if ESP_LVGL_MIPI_SPI_ROTATION_270
+
+config ESP_LVGL_MIPI_SPI_INVERT_COLORS
+    bool "Invert display colors"
+    default y
+    help
+      Invert the colors of the LVGL display output.
+
+choice ESP_LVGL_MIPI_SPI_COLOR_FORMAT
+    prompt "Framebuffer color format"
+    default ESP_LVGL_MIPI_SPI_COLOR_FORMAT_RGB565_SWAPPED
+    help
+      Pixel format of the LVGL render buffers.
+
+      MIPI controllers expect big-endian RGB565 on the wire, while the
+      ESP32 is little-endian, so the swapped variant is normally the
+      right choice: LVGL swaps the bytes while rendering, which costs
+      nothing extra compared to swapping them afterwards.
+
+      Pick the non-swapped variant only if the panel is already fed
+      big-endian data by other means, or if colours come out garbled
+      (red and blue exchanged, green fringing) with the swapped one.
+
+config ESP_LVGL_MIPI_SPI_COLOR_FORMAT_RGB565_SWAPPED
+    bool "RGB565, byte-swapped (16 bpp)"
+
+config ESP_LVGL_MIPI_SPI_COLOR_FORMAT_RGB565
+    bool "RGB565, native endianness (16 bpp)"
+
+config ESP_LVGL_MIPI_SPI_COLOR_FORMAT_RGB888
+    bool "RGB888 (24 bpp)"
+    help
+      Three bytes per pixel: 50% more SPI traffic and 50% larger
+      buffers for the same buffer height. Requires the panel to be
+      configured for 18/24-bit pixel format (MIPI command 0x3A), which
+      the LVGL driver does not necessarily do on its own -- verify
+      before selecting this.
+
+endchoice
+
+endmenu
+
+
+# ============================================================
+# Rendering buffers
+# ============================================================
+
+menu "Rendering buffers"
+
+config ESP_LVGL_MIPI_SPI_BUFFER_HEIGHT
+    int "LVGL display buffer height in lines"
+    default 10
+    range 1 ESP_LVGL_MIPI_SPI_VER_RES
+    help
+      Specifies the height (in lines) of the internal display buffer used by the LVGL port.
+      A larger value can reduce flickering and improve performance, but uses more RAM.
+      Two buffers of this size are allocated, and the byte size of each one also scales
+      with the selected color format.
+
+      The upper bound follows the configured vertical resolution -- a partial
+      buffer taller than the panel itself buys nothing. Setting it equal to the
+      full height makes each buffer a complete frame.
+
+      Note: on targets without SPIRAM (e.g. ESP32-H2), this buffer is always
+      allocated from internal SRAM, so keep this value conservative.
+
+config ESP_LVGL_MIPI_SPI_BUFFERS_USE_SPIRAM
+    bool "Place LVGL display buffer in SPIRAM if available"
+    depends on SPIRAM
+    default y
+    help
+      Enable this option to allocate the LVGL display buffer in external SPIRAM,
+      freeing up internal memory. This is useful for large display buffers or memory-intensive applications.
+      Not available on targets without a SPIRAM/PSRAM interface (e.g. ESP32-H2).
+
+endmenu
+
+
+# ============================================================
+# LVGL task
+# ============================================================
+
+menu "LVGL task"
+
+config ESP_LVGL_MIPI_SPI_TASK_PRIORITY
+    int "LVGL task priority"
+    range 1 24
+    default 4
+    help
+      FreeRTOS priority of the task that runs lv_task_handler().
+
+      Keep this below the priorities used by Wi-Fi, Bluetooth and other
+      system tasks (typically 18 and above). A UI task that outranks them
+      can starve the stack and cause dropped packets or connection drops.
+
+      Values around 3-5 work well: high enough to keep the UI responsive,
+      low enough to yield to timing-critical work. Priority 0 is reserved
+      for the idle task, so 1 is the practical minimum.
+
+config ESP_LVGL_MIPI_SPI_TASK_STACK_SIZE
+    int "LVGL task stack size (bytes)"
+    range 2048 32768
+    default 4096
+    help
+      Stack size for the task that runs lv_task_handler(), in bytes.
+
+      The stack must accommodate the deepest LVGL call chain, so widgets
+      with complex layouts, custom draw callbacks, image decoders or font
+      rasterisation all push the requirement up. Event callbacks run on
+      this task as well, so anything called from them counts too.
+
+      4096 is enough for simple screens (labels, bars, buttons). Raise it
+      if you hit a stack overflow panic; use uxTaskGetStackHighWaterMark()
+      to check the actual headroom before trimming it back down.
+
+config ESP_LVGL_MIPI_SPI_TASK_DELAY_MIN_MS
+    int "Minimum LVGL task delay (ms)"
+    range 1 1000
+    default 4
+    help
+      Lower bound for the LVGL task sleep between lv_task_handler() calls.
+      The value returned by lv_task_handler() is clamped to the range
+      [MIN_MS, MAX_MS].
+
+      This caps the maximum refresh rate: 4 ms allows up to 250 FPS.
+      Values that are too low make the task spin without useful work and
+      steal CPU time from other tasks.
+
+config ESP_LVGL_MIPI_SPI_TASK_DELAY_MAX_MS
+    int "Maximum LVGL task delay (ms)"
+    range 1 1000
+    default 100
+    help
+      Upper bound for the LVGL task sleep. Limits input and event latency
+      even when LVGL reports that there is no pending work.
+
+      Must be greater than or equal to MIN_MS. Large values (100 ms and
+      above) save power while idle at the cost of a noticeably sluggish
+      UI. In that case call esp_lvgl_mipi_spi_render() after modifying widgets
+      to wake the task immediately.
+
+config ESP_LVGL_MIPI_SPI_TASKS_USE_SPIRAM
+    bool "Place LVGL-related tasks in SPIRAM if available"
+    depends on SPIRAM
+    default y
+    help
+      Enable this option to place LVGL-related tasks (e.g., tick_task and lvgl_task) into SPIRAM.
+      This can help free up internal memory and is especially useful for systems with multiple tasks.
+      Not available on targets without a SPIRAM/PSRAM interface (e.g. ESP32-H2).
+
+endmenu
+
+
+# ============================================================
+# Control GPIOs
+# ============================================================
+
+menu "Control GPIOs"
+
+config ESP_LVGL_MIPI_SPI_GPIO_DC
+    int "DC (Data/Command) GPIO number"
+    default -1
+    range -1 ESP_LVGL_MIPI_SPI_GPIO_NUM_MAX
+    help
+      GPIO pin used for Data/Command control. Set to -1 if not used.
+
+config ESP_LVGL_MIPI_SPI_GPIO_DC_USED
+    bool
+    default y if ESP_LVGL_MIPI_SPI_GPIO_DC >= 0
+
+config ESP_LVGL_MIPI_SPI_GPIO_RS
+    int "RS (Reset) GPIO number"
+    default -1
+    range -1 ESP_LVGL_MIPI_SPI_GPIO_NUM_MAX
+    help
+      GPIO pin used to reset the display. Set to -1 if not used.
+
+config ESP_LVGL_MIPI_SPI_GPIO_RS_USED
+    bool
+    default y if ESP_LVGL_MIPI_SPI_GPIO_RS >= 0
+
+config ESP_LVGL_MIPI_SPI_GPIO_BLK_USED
+    bool
+    default y if ESP_LVGL_MIPI_SPI_GPIO_BLK >= 0
+
+endmenu
+
+# ============================================================
+# BAVKLIGHT
+# ============================================================
+
+menu "Backlight"
+
+    config ESP_LVGL_MIPI_SPI_GPIO_BLK
+        int "BLK (Backlight) GPIO number"
+        default -1
+        range -1 ESP_LVGL_MIPI_SPI_GPIO_NUM_MAX
+        help
+          GPIO pin used for backlight control.
+          Set to -1 if not used.
+          When this is -1, PWM and on/off backlight control are disabled.
+
+    config ESP_LVGL_MIPI_SPI_BACKLIGHT_PWM
+        bool "Use LEDC PWM for backlight"
+        default y
+        help
+          Enable LEDC PWM control for the backlight.
+          This option only has effect if ESP_LVGL_MIPI_SPI_GPIO_BLK != -1.
+          If ESP_LVGL_MIPI_SPI_GPIO_BLK == -1, this setting is ignored.
+
+    config ESP_LVGL_MIPI_SPI_TIMER_RESOLUTION
+        int "Backlight timer resolution (bits)"
+        depends on ESP_LVGL_MIPI_SPI_BACKLIGHT_PWM
+        range 1 14
+        default 10
+        help
+          LEDC timer resolution in bits (1..14) used for backlight PWM.
+        
+    config ESP_LVGL_MIPI_SPI_DEFAULT_BACKLIGHT_DUTY
+        int "Default backlight duty"
+        depends on ESP_LVGL_MIPI_SPI_BACKLIGHT_PWM
+        default 1023
+        help
+          Default backlight brightness set at startup.
+          The value is the PWM duty, in the range from 0 (backlight off)
+          up to the maximum supported by the selected LEDC timer resolution.
+
+    config ESP_LVGL_MIPI_SPI_BACKLIGHT_FREQ
+        int "Backlight PWM frequency (Hz)"
+        depends on ESP_LVGL_MIPI_SPI_BACKLIGHT_PWM
+        default 4000
+        help
+          Backlight PWM carrier frequency in hertz.
+          This value is passed to the LEDC timer configuration.
+          The maximum allowed frequency depends on the MCU, the selected
+          duty resolution and the LEDC clock source.
+          When using LEDC_AUTO_CLK, you must manually verify that this
+          frequency and the chosen timer resolution are valid for your
+          controller (see the LEDC documentation and check the return
+          value of ledc_timer_config()).
+
+endmenu
+
+
+# ============================================================
+# SPI
+# ============================================================
+
+menu "SPI configuration"
+
+choice ESP_LVGL_MIPI_SPI_SPI_HOST_CHOICE
+    prompt "SPI host"
+    default ESP_LVGL_MIPI_SPI_SPI_HOST_SPI2
+    help
+      SPI host to use. Refer to esp-idf spi_host_device_t.
+
+config ESP_LVGL_MIPI_SPI_SPI_HOST_SPI1
+    bool "SPI1_HOST (legacy SPI)"
+    # SPI1 as a general-purpose SPI is only meaningfully usable on the
+    # original ESP32; on every other target it's dedicated to flash/PSRAM.
+    depends on IDF_TARGET_ESP32
+
+config ESP_LVGL_MIPI_SPI_SPI_HOST_SPI2
+    bool "SPI2_HOST (HSPI)"
+    # SPI2 (GP-SPI2) is present as a usable general-purpose SPI controller
+    # on every current IDF target, so no depends-on restriction is needed here.
+
+config ESP_LVGL_MIPI_SPI_SPI_HOST_SPI3
+    bool "SPI3_HOST (VSPI)"
+    # SPI3 (GP-SPI3) only exists as a second usable general-purpose SPI
+    # controller on targets with two GP-SPI peripherals.
+    depends on IDF_TARGET_ESP32 || IDF_TARGET_ESP32S3 || IDF_TARGET_ESP32P4
+
+endchoice
+
+# Mirrors the ESP_LVGL_MIPI_SPI_ROTATION pattern: a hidden int that maps the
+# choice onto the numeric value of spi_host_device_t.
+config ESP_LVGL_MIPI_SPI_SPI_HOST
+    int
+    default 0 if ESP_LVGL_MIPI_SPI_SPI_HOST_SPI1
+    default 1 if ESP_LVGL_MIPI_SPI_SPI_HOST_SPI2
+    default 2 if ESP_LVGL_MIPI_SPI_SPI_HOST_SPI3
+
+config ESP_LVGL_MIPI_SPI_GPIO_CS
+    int "CS (Chip Select) GPIO number"
+    default -1
+    range -1 ESP_LVGL_MIPI_SPI_GPIO_NUM_MAX
+    help
+      GPIO pin number used for Chip Select.
+
+config ESP_LVGL_MIPI_SPI_GPIO_CS_USED
+    bool
+    default y if ESP_LVGL_MIPI_SPI_GPIO_CS >= 0
+
+config ESP_LVGL_MIPI_SPI_GPIO_SCLK
+    int "SCLK (Clock) GPIO number"
+    default -1
+    range -1 ESP_LVGL_MIPI_SPI_GPIO_NUM_MAX
+    help
+      GPIO pin number used for SPI clock.
+
+config ESP_LVGL_MIPI_SPI_GPIO_SCLK_USED
+    bool
+    default y if ESP_LVGL_MIPI_SPI_GPIO_SCLK >= 0
+
+config ESP_LVGL_MIPI_SPI_GPIO_MOSI
+    int "MOSI (Master Out Slave In) GPIO number"
+    default -1
+    range -1 ESP_LVGL_MIPI_SPI_GPIO_NUM_MAX
+    help
+      GPIO pin number used for MOSI line.
+
+config ESP_LVGL_MIPI_SPI_GPIO_MOSI_USED
+    bool
+    default y if ESP_LVGL_MIPI_SPI_GPIO_MOSI >= 0
+
+# Highest SPI clock the GP-SPI peripheral can actually produce on the
+# selected target, set by the frequency of the clock source feeding it.
+# Not user-configurable; bounds the `range` below so menuconfig refuses
+# values the hardware would silently round down anyway.
+config ESP_LVGL_MIPI_SPI_SPI_CLOCK_MAX_HZ
+    int
+    default 80000000 if IDF_TARGET_ESP32
+    default 80000000 if IDF_TARGET_ESP32S2
+    default 80000000 if IDF_TARGET_ESP32S3
+    default 40000000 if IDF_TARGET_ESP32C2
+    default 80000000 if IDF_TARGET_ESP32C3
+    default 80000000 if IDF_TARGET_ESP32C6
+    default 48000000 if IDF_TARGET_ESP32H2
+    default 80000000 if IDF_TARGET_ESP32P4
+    default 40000000
+
+config ESP_LVGL_MIPI_SPI_SPI_CLOCK_SPEED_HZ
+    int "SPI clock speed (Hz)"
+    default 40000000
+    range 1000000 ESP_LVGL_MIPI_SPI_SPI_CLOCK_MAX_HZ
+    help
+      SPI clock speed in Hz. Typical values: 10 MHz, 20 MHz, 40 MHz.
+
+      The upper bound depends on the target: the driver can only divide the
+      SPI clock source down, so anything above it is unreachable. ESP32-H2
+      tops out at 48 MHz and ESP32-C2 at 40 MHz, while most other targets
+      reach 80 MHz.
+
+      Note this is the ceiling of the peripheral, not of your wiring. Long
+      jumper leads or a display module without series resistors will often
+      glitch well below it -- if the panel shows torn or noisy pixels, halve
+      this value before suspecting anything else.
+
+endmenu
+
+endmenu

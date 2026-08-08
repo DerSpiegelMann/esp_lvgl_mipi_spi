@@ -1,0 +1,20 @@
+version: "0.1.0"
+description: "LVGL 9.x port for ESP32 SPI displays (ST7789/ST7796/ST7735/ILI9341) via spi_master"
+url: https://github.com/DerSpiegelMann/esp_lvgl_mipi_spi
+repository: https://github.com/DerSpiegelMann/esp_lvgl_mipi_spi.git
+documentation: https://github.com/DerSpiegelMann/esp_lvgl_mipi_spi#readme
+issues: https://github.com/DerSpiegelMann/esp_lvgl_mipi_spi/issues
+license: MIT
+
+tags: [lvgl, mipi, display, gui, spi, st7789, st7796, st7735, ili9341, tft]
+
+dependencies:
+  idf: ">=5.3"
+  lvgl/lvgl:
+    version: "^9.2.0"
+
+files:
+  exclude:
+    - "**/.github/**"
+    - "**/build/**"
+    - "**/sdkconfig.old"
