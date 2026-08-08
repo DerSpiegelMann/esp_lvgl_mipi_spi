@@ -227,7 +227,6 @@ void esp_lvgl_mipi_spi_init(void)
     uint64_t pin_bit_mask = BIT(gpio_dc);
 
 #if (CONFIG_ESP_LVGL_MIPI_SPI_GPIO_BLK > -1)
-    // pin_bit_mask |= BIT(CONFIG_ESP_LVGL_MIPI_SPI_GPIO_BLK);
     esp_lvgl_mipi_spi_blk_init();
 #endif
 
@@ -263,10 +262,6 @@ void esp_lvgl_mipi_spi_init(void)
     ESP_ERROR_CHECK(gpio_config(&gpiocfg));
     ESP_ERROR_CHECK(spi_bus_initialize(CONFIG_ESP_LVGL_MIPI_SPI_SPI_HOST, &buscfg, SPI_DMA_CH_AUTO));
     ESP_ERROR_CHECK(spi_bus_add_device(CONFIG_ESP_LVGL_MIPI_SPI_SPI_HOST, &devcfg, &device_handle));
-
-    // #if (CONFIG_ESP_LVGL_MIPI_SPI_GPIO_BLK > -1)
-    //     gpio_set_level(CONFIG_ESP_LVGL_MIPI_SPI_GPIO_BLK, 1);
-    // #endif
 
 #if (CONFIG_ESP_LVGL_MIPI_SPI_GPIO_RS > -1)
     gpio_set_level(CONFIG_ESP_LVGL_MIPI_SPI_GPIO_RS, 0);
@@ -343,8 +338,7 @@ esp_err_t esp_lvgl_mipi_spi_set_blk_duty(int duty)
 
 esp_err_t esp_lvgl_mipi_spi_set_blk_pct(uint8_t pct)
 {
-    int duty = lv_map(pct, 0, 100, 0, pow(2, LEDC_TIMER_RES));
-    ESP_LOGE("1", "%d => %d\n", pct, duty);
+    int duty = lv_map(pct, 0, 100, 0, pow(2, LEDC_TIMER_RES) - 1);
     return esp_lvgl_mipi_spi_set_blk_duty(duty);
 }
 
